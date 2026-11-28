@@ -1,3 +1,4 @@
+import org.gradle.api.attributes.java.TargetJvmVersion
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -30,4 +31,50 @@ java {
 
 application {
     mainClass.set("dev.drivine.secondbrain.MainKt")
+}
+
+// --- Optional: real on-device embeddings via fornax4j -------------------------------------------
+// Opt-in only. The default `run`/`build` never pulls fornax4j's natives or model; `./gradlew
+// runFornax` compiles this source set and runs with a real Qwen3-Embedding model on your machine.
+val fornaxNatives = when {
+    !System.getProperty("os.name").startsWith("Mac") -> "linux-x86_64-vulkan"
+    System.getProperty("os.arch") == "aarch64" -> "macos-aarch64-metal"
+    else -> "macos-x86_64-metal"
+}
+
+sourceSets {
+    create("fornax") {
+        compileClasspath += sourceSets["main"].output
+        runtimeClasspath += sourceSets["main"].output
+    }
+}
+
+configurations["fornaxImplementation"].extendsFrom(configurations["implementation"])
+configurations["fornaxRuntimeOnly"].extendsFrom(configurations["runtimeOnly"])
+
+// fornax4j's jars are built for JVM 22; the lexical default stays on JVM 21 (LTS). Mark only the
+// fornax classpaths as JVM-22 consumers so resolution accepts them — runFornax needs JDK 22+.
+listOf("fornaxCompileClasspath", "fornaxRuntimeClasspath").forEach { name ->
+    configurations[name].attributes {
+        attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 22)
+    }
+}
+
+dependencies {
+    "fornaxImplementation"(platform("org.fornax4j:fornax-bom:0.2.0"))
+    "fornaxImplementation"("org.fornax4j:fornax-llama")
+    "fornaxRuntimeOnly"("org.fornax4j:fornax-natives-$fornaxNatives")
+}
+
+tasks.register<JavaExec>("runFornax") {
+    group = "application"
+    description = "Run with real on-device embeddings via fornax4j (first run downloads a ~600MB model; needs a Vulkan/Metal GPU, or pass -Dfornax.allowCpu=true)."
+    mainClass.set("dev.drivine.secondbrain.MainFornaxKt")
+    classpath = sourceSets["fornax"].runtimeClasspath
+    // fornax4j calls native code via the FFM API; grant it to silence the JDK warning.
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    // forward -Dfornax.* (e.g. -Dfornax.allowCpu=true) through to the run
+    for ((k, v) in System.getProperties()) {
+        if (k.toString().startsWith("fornax.")) systemProperty(k.toString(), v.toString())
+    }
 }

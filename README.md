@@ -64,6 +64,24 @@ models begin:
   note, return the people / projects / tools / events and how they connect." Implement
   `Extractor` and the rest of the pipeline is untouched.
 
+## Real on-device embeddings with fornax4j
+
+The lexical default keeps the repo zero-setup, but you can see the real thing. [fornax4j](https://fornax4j.org)
+is a JVM engine that runs GGUF models locally (llama.cpp under the hood) — LLMs, vision, speech,
+and **embeddings**. Swapping it in is one class, [`Fornax4jEmbedder`](src/fornax/kotlin/dev/drivine/secondbrain/Fornax4jEmbedder.kt),
+which loads Qwen3-Embedding 0.6B and returns real semantic vectors — on your own machine, no
+embedding API, nothing leaving the box:
+
+```bash
+./gradlew runFornax                     # on a GPU (Vulkan on Linux, Metal on macOS)
+./gradlew runFornax -Dfornax.allowCpu=true   # or on the CPU
+```
+
+First run fetches the model (~600 MB) into the Hugging Face cache; after that it's offline too.
+Needs JDK 22+ (fornax4j's native engine). Now the whole second brain — embeddings, graph,
+full-text and vector search — runs locally end to end, and still in one SQLite file. The rest of
+the pipeline is byte-for-byte the same; only the `Embedder` changed.
+
 ## Scale without a rewrite
 
 When the file isn't enough, change the connection — not the code:
