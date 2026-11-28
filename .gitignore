@@ -1,0 +1,9 @@
+.gradle/
+build/
+brain.db
+*.db
+*.db-wal
+*.db-shm
+.idea/
+*.iml
+.DS_Store

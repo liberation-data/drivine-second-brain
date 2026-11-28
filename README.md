@@ -1,0 +1,93 @@
+# A second brain in one file
+
+Build a personal knowledge graph — a "second brain" — from a folder of plain notes, and ask
+questions that come back **with their sources**. Graph, full-text (BM25) and vector search all
+live in **one SQLite file**. No server. No vector database. No separate search cluster.
+
+It follows the now-familiar recipe:
+
+```
+documents  →  entities  →  resolve duplicates  →  relationships  →  graph  →  sourced answer
+```
+
+…and it's about 150 lines of Kotlin on [Drivine](https://drivine.org) (`drivine4j`). The same
+model and the same Cypher move to Postgres, Oracle or a graph engine by changing **one line** —
+the connection.
+
+## Run it
+
+```bash
+./gradlew run
+```
+
+No API keys, no network, no model download — it runs fully offline and the same way every time.
+It reads the notes in [`docs/`](docs/), builds `brain.db` in the project root, and prints each
+step followed by a sourced answer.
+
+Requires a JDK (21+). The only dependencies are `drivine4j` and the SQLite JDBC driver.
+
+## The six steps, in the code
+
+Everything is in [`src/main/kotlin/dev/drivine/secondbrain/`](src/main/kotlin/dev/drivine/secondbrain/).
+Each step is a method on [`SecondBrain`](src/main/kotlin/dev/drivine/secondbrain/SecondBrain.kt):
+
+| Step | What happens | Where |
+|------|--------------|-------|
+| 1. Documents | Read the notes; store each as a full-text node | `ingestDocuments` |
+| 2. Entities | Turn prose into typed things — Person / Project / Tool / Event | `extractEntities` |
+| 3. Resolve | "Sensor-X" and "Sensor X" are the same thing — **vector search** catches what exact match misses | `resolveEntities` |
+| 4. Graph | Typed edges + a provenance edge back to every source note | `buildGraph` |
+| 5–6. Retrieve + answer | Full-text finds the notes, the graph walks the relationships, the answer carries its **citations** | `ask` |
+
+The data model — `Document`, `Entity`, and the relationship types — is in
+[`Model.kt`](src/main/kotlin/dev/drivine/secondbrain/Model.kt). Note the two annotations that do
+the work: `@FullTextIndex` on the document text and `@VectorIndex` on the entity embedding.
+
+## What's real, and what you'd swap for production
+
+This repo is honest about its moving parts so you can see exactly where Drivine ends and your
+models begin:
+
+- **The storage, resolve and retrieval are real Drivine.** `saveAll`, `loadNearest` (exact cosine
+  KNN), `loadMatching` (BM25), `edges.relate`, and Cypher compiled to SQL — all running on one
+  SQLite file. On SQLite the vector and full-text searches are **exact brute force**, not an ANN
+  index: perfect for a personal corpus, and they become a real ANN index unchanged on Postgres
+  (pgvector) or Oracle.
+- **The embedder** ([`Embedder.kt`](src/main/kotlin/dev/drivine/secondbrain/Embedder.kt)) is a
+  small, dependency-free *lexical* embedder (character-trigram hashing) so the demo runs offline
+  and reproducibly. It genuinely places "Sensor-X" near "Sensor X" — the duplicate is caught by
+  real vector search, not a lookup table — but it keys off characters, not meaning. For
+  open-domain text, implement `Embedder` with a sentence-transformer (DJL/ONNX) or an embedding
+  API. Nothing else changes.
+- **The extractor** ([`Extractor.kt`](src/main/kotlin/dev/drivine/secondbrain/Extractor.kt)) is
+  rules-based for the same reason. In production this is the one place an LLM belongs: "read this
+  note, return the people / projects / tools / events and how they connect." Implement
+  `Extractor` and the rest of the pipeline is untouched.
+
+## Scale without a rewrite
+
+When the file isn't enough, change the connection — not the code:
+
+```kotlin
+"brain" to ConnectionProperties(
+    type = DatabaseType.SQLITE,          // → POSTGRES / ORACLE (+ host & credentials)
+    databaseName = dbFile.toString(),
+)
+```
+
+The fragments, the `@VectorIndex`/`@FullTextIndex` annotations and every Cypher query run
+unchanged. On Postgres and Oracle the brute-force searches become real ANN and full-text
+indexes; on a graph engine (Neo4j, Memgraph, FalkorDB) the Cypher runs natively.
+
+## Want it finished, today?
+
+This is the raw library. In the JVM world, the [Embabel](https://github.com/embabel) stack
+layers agents and reasoning directly on top of this:
+
+- **[embabel-agent-rag-graph](https://github.com/embabel/embabel-agent-rag-graph)** — RAG over a
+  Drivine-backed graph.
+- **[dice](https://github.com/embabel/dice)** — knowledge-graph construction and reasoning with a
+  proposition-based architecture.
+
+And if you want the whole thing — finished, running, batteries included — that's **Embabel
+Worlds**.
