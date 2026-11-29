@@ -53,7 +53,8 @@ export function GraphView({ graph, found }: { graph: Graph; found?: Found }) {
       {inferred.map((i) => <InferredLine key={`${i.fromId} ${i.toId}`} from={at.get(i.fromId)} to={at.get(i.toId)} label={words(i.rel)} />)}
       {graph.facts.filter((f) => lit.has(key(f))).map((f) => {
         const drawn = line(f)
-        return drawn && <text key={key(f)} className="rel" x={drawn.x} y={drawn.y - 5}>{words(f.rel)}</text>
+        // Just above it, but not up among the columns' names.
+        return drawn && <text key={key(f)} className="rel" x={drawn.x} y={Math.max(drawn.y - 5, 26)}>{words(f.rel)}</text>
       })}
       {graph.entities.map((e) => {
         const p = at.get(e.id)!
