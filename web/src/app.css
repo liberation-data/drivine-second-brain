@@ -1,0 +1,226 @@
+/* The second brain's own styles: layout and the marks desk has no control for. Colours are desk's tokens. */
+:root {
+  --desk-accent: #0f6e7a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --desk-accent: #1f7f8b;
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--desk-ground);
+  color: var(--desk-ink);
+  font-family: var(--desk-font);
+}
+
+.shell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.screen {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.footnote {
+  margin: 0;
+  padding: var(--desk-space-2) var(--desk-space-4);
+}
+
+.file {
+  margin: 0 0 var(--desk-space-2);
+}
+
+.note p,
+.note ul {
+  margin: 0 0 var(--desk-space-3);
+}
+
+.note ul {
+  padding-left: var(--desk-space-5);
+}
+
+/* Entities, tinted by kind: what extraction found in the prose. */
+.entity {
+  padding: 0 3px;
+  border-radius: 4px;
+  color: inherit;
+  background: color-mix(in srgb, var(--kind) 18%, transparent);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--kind) 60%, transparent);
+}
+.entity.person { --kind: #e0703a; }
+.entity.project { --kind: #2a8f9b; }
+.entity.tool { --kind: #7b61c9; }
+.entity.event { --kind: #4f9a3a; }
+
+.graph {
+  display: block;
+  width: 100%;
+  height: 100%;
+  font-family: var(--desk-font);
+}
+.graph text {
+  text-anchor: middle;
+  fill: currentColor;
+  font-size: 13px;
+}
+.graph .kind {
+  font-size: 11px;
+  opacity: 0.6;
+}
+.graph .edge {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  opacity: 0.3;
+}
+.graph.asked .edge {
+  opacity: 0.12;
+}
+.graph .edge.lit {
+  stroke: var(--desk-accent);
+  stroke-width: 3;
+  opacity: 1;
+}
+.graph .edge.inferred {
+  stroke: #d9480f;
+  stroke-width: 3;
+  stroke-dasharray: 7 5;
+  opacity: 1;
+}
+.graph .rel {
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: var(--desk-ground);
+  stroke-width: 4px;
+}
+.graph .node rect {
+  fill: color-mix(in srgb, var(--kind, gray) 22%, var(--desk-ground));
+  stroke: var(--kind, gray);
+}
+.graph .node.seed rect {
+  stroke-width: 3;
+}
+.graph .node.person { --kind: #e0703a; }
+.graph .node.project { --kind: #2a8f9b; }
+.graph .node.tool { --kind: #7b61c9; }
+.graph .node.event { --kind: #4f9a3a; }
+
+.closed {
+  place-self: center;
+}
+
+.notes {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.notes > .desk-sidebar {
+  flex: none;
+  box-sizing: border-box;
+  max-height: 40%;
+}
+.notes > .desk-pane {
+  flex: 1;
+  height: auto;
+}
+
+.thread {
+  height: 100%;
+}
+
+/* In a narrow window a question or a title wraps, or it would push the answer out of the window. */
+.suggestions .desk-button,
+.sources .desk-button {
+  white-space: normal;
+  text-align: start;
+}
+
+.composer {
+  padding: var(--desk-space-3) var(--desk-space-4);
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--desk-space-3);
+  padding: var(--desk-space-5);
+  max-width: 60ch;
+}
+
+.suggestions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--desk-space-2);
+}
+
+.answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--desk-space-2);
+}
+
+.answer p {
+  margin: 0;
+}
+
+/* A citation in the answer: a small numbered button that opens the note. */
+.cite {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.5em;
+  height: 1.5em;
+  margin: 0 2px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--desk-accent);
+  color: var(--desk-on-accent);
+  font: 600 var(--desk-text-caption) / 1 var(--desk-font);
+  vertical-align: 0.15em;
+  cursor: pointer;
+}
+.cite:focus-visible {
+  outline: 2px solid var(--desk-accent);
+  outline-offset: 2px;
+}
+
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--desk-space-1);
+}
+
+.sources .n {
+  font-weight: 600;
+  color: color-mix(in srgb, var(--desk-accent) 65%, var(--desk-ink));
+}
+
+.how p {
+  margin: 0 0 var(--desk-space-2);
+}
+
+.facts {
+  margin: 0 0 var(--desk-space-2);
+  padding-left: var(--desk-space-5);
+}
+
+.facts .rel {
+  color: color-mix(in srgb, var(--desk-accent) 65%, var(--desk-ink));
+}
+
+.error {
+  color: var(--desk-bad);
+}

@@ -19,6 +19,7 @@ import kotlin.io.path.deleteIfExists
  * unrelated short names at a moderate cosine, so we demand a closer match to call two the same.
  */
 fun main(args: Array<String>) {
+    requireModels(DemoModel.EMBEDDING)
     val docsDir = Path.of(args.getOrElse(0) { "docs" })
     val dbFile = Path.of(args.getOrElse(1) { "brain.db" })
     dbFile.deleteIfExists()
