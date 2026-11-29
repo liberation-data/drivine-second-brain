@@ -67,7 +67,7 @@ listOf("fornaxCompileClasspath", "fornaxRuntimeClasspath").forEach { name ->
 }
 
 dependencies {
-    "fornaxImplementation"(platform("org.fornax4j:fornax-bom:0.3.0"))
+    "fornaxImplementation"(platform("org.fornax4j:fornax-bom:0.3.1"))
     "fornaxImplementation"("org.fornax4j:fornax-llama")
     "fornaxRuntimeOnly"("org.fornax4j:fornax-natives-$fornaxNatives")
 }
