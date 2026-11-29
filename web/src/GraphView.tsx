@@ -31,28 +31,29 @@ export function GraphView({ graph, found }: { graph: Graph; found?: Found }) {
     ? inferred.flatMap((i) => i.because.map(key))
     : graph.facts.filter((f) => seeds.has(f.fromId) || seeds.has(f.toId)).map(key))
   const ends = new Set(graph.facts.filter((f) => lit.has(key(f))).flatMap((f) => [f.fromId, f.toId]))
-  const line = (f: Fact) => {
+  /** A fact's line, and the middle of it, where its name goes. */
+  const line = (f: Fact): { d: string; x: number; y: number } | undefined => {
     const a = at.get(f.fromId)
     const b = at.get(f.toId)
-    if (!a || !b) return ''
+    if (!a || !b) return undefined
     // A line that skips a column goes round what's in it, or it would look like a line to that.
     const skips = Math.abs(a.x - b.x) > (1.5 * W) / kinds.length
     // Further round for each column skipped, but its middle, halfway to the control point, stays in the picture.
     const mid = (a.y + b.y) / 2
     const round = 90 * (Math.round((Math.abs(a.x - b.x) * kinds.length) / W) - 1)
     const bend = a.y < (H + 20) / 2 ? Math.max(a.y - round, 44 - mid) : Math.min(a.y + round, 2 * (H - 4) - mid)
-    return skips ? `M${a.x},${a.y} Q${(a.x + b.x) / 2},${bend} ${b.x},${b.y}` : `M${a.x},${a.y} L${b.x},${b.y}`
+    const x = (a.x + b.x) / 2
+    return skips ? { d: `M${a.x},${a.y} Q${x},${bend} ${b.x},${b.y}`, x, y: (mid + bend) / 2 } : { d: `M${a.x},${a.y} L${b.x},${b.y}`, x, y: mid }
   }
   return (
     <svg className={`graph${lit.size ? ' asked' : ''}`} style={{ minWidth: W * MIN_SCALE, minHeight: H * MIN_SCALE }} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={describe(graph, inferred)}>
       {kinds.map((k, c) => <text key={k} className="kind" x={((c + 0.5) * W) / kinds.length} y={14}>{k}</text>)}
-      {graph.facts.filter((f) => !lit.has(key(f))).map((f) => <path key={key(f)} className="edge" d={line(f)} />)}
-      {graph.facts.filter((f) => lit.has(key(f))).map((f) => <path key={key(f)} className="edge lit" d={line(f)} />)}
+      {graph.facts.filter((f) => !lit.has(key(f))).map((f) => <path key={key(f)} className="edge" d={line(f)?.d} />)}
+      {graph.facts.filter((f) => lit.has(key(f))).map((f) => <path key={key(f)} className="edge lit" d={line(f)?.d} />)}
       {inferred.map((i) => <InferredLine key={`${i.fromId} ${i.toId}`} from={at.get(i.fromId)} to={at.get(i.toId)} label={words(i.rel)} />)}
       {graph.facts.filter((f) => lit.has(key(f))).map((f) => {
-        const a = at.get(f.fromId)
-        const b = at.get(f.toId)
-        return a && b && <text key={key(f)} className="rel" x={(a.x + b.x) / 2} y={(a.y + b.y) / 2 - 5}>{words(f.rel)}</text>
+        const drawn = line(f)
+        return drawn && <text key={key(f)} className="rel" x={drawn.x} y={drawn.y - 5}>{words(f.rel)}</text>
       })}
       {graph.entities.map((e) => {
         const p = at.get(e.id)!
