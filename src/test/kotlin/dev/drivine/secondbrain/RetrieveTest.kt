@@ -1,17 +1,21 @@
 package dev.drivine.secondbrain
 
 import org.drivine.Drivine
+import org.drivine.DrivineException
 import org.drivine.connection.ConnectionProperties
 import org.drivine.connection.DataSourceMap
 import org.drivine.connection.DatabaseType
 import org.drivine.query.QuerySpecification
 import org.drivine.query.transform
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import java.nio.file.Path
 import kotlin.io.path.createDirectory
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class RetrieveTest {
@@ -51,7 +55,7 @@ class RetrieveTest {
 
     @Test
     fun `a question naming no entity starts from the top note's`() = brain { b ->
-        val found = b.retrieve("what is sampling")
+        val found = b.retrieve("read path") // words only that note has: how notes that share a word rank differs between stores
         assertEquals("sensor-research.md", found.notes.first().document.id)
         assertEquals("mentioned in the top note", found.seededBy)
         assertEquals(listOf("Sensor-X"), found.seeds.map { it.name })
@@ -256,6 +260,58 @@ class RetrieveTest {
             ).single()
             assertEquals(21, stored)
             assertTrue(said.last().contains(": 21 edges"), said.last())
+        }
+    }
+
+    @Test
+    fun `the indexes the model is annotated with are created`() {
+        val props = ConnectionProperties(type = DatabaseType.SQLITE, databaseName = dir.resolve("t.db").toString())
+        Drivine(DataSourceMap(mapOf("brain" to props))).use {
+            SecondBrain(it, "brain", LexicalEmbedder(), RuleExtractor(), say = {})
+            val made = it.persistenceManager("brain").indexes.list().map { i -> "${i.kind} ${i.label}.${i.properties}" }.toSet()
+            assertTrue(made.containsAll(setOf("VECTOR_INDEX Entity.[embedding]", "FULLTEXT_INDEX Document.[text]")), "$made")
+        }
+    }
+
+    @Test
+    fun `the vector index is as long as the embedder's vectors, and on the brain's database alone`() {
+        val props = listOf("other", "brain").associateWith { ConnectionProperties(type = DatabaseType.SQLITE, databaseName = dir.resolve("$it.db").toString()) }
+        Drivine(DataSourceMap(props)).use {
+            SecondBrain(it, "brain", LexicalEmbedder(128), RuleExtractor(), say = {})
+            assertEquals(listOf(128), it.persistenceManager("brain").indexes.list().mapNotNull { i -> i.dimensions })
+            assertEquals(emptyList(), it.persistenceManager("other").indexes.list())
+        }
+    }
+
+    @Test
+    fun `a database indexed for an embedder of another length is refused, even with its nodes deleted`() {
+        val props = ConnectionProperties(type = DatabaseType.SQLITE, databaseName = dir.resolve("t.db").toString())
+        Drivine(DataSourceMap(mapOf("brain" to props))).use {
+            repeat(2) { _ -> SecondBrain(it, "brain", LexicalEmbedder(256), RuleExtractor(), say = {}) } // the same one again is fine
+            it.persistenceManager("brain").execute(QuerySpecification.withStatement("MATCH (n) DETACH DELETE n"))
+            val refused = assertFailsWith<DrivineException> { SecondBrain(it, "brain", LexicalEmbedder(128), RuleExtractor(), say = {}) }
+            assertTrue("VECTOR_INDEX on Entity[embedding]" in refused.message.orEmpty(), refused.message)
+        }
+    }
+
+    @Test
+    fun `sources and people are sorted, whatever order the store gives them in`() {
+        // Made last to first, so that the order they are found in is not the one they are said in.
+        val facts = "Atlas:Project USES Scope:Tool\nAtlas:Project DISCUSSED_AT review:Event"
+        val docs = notes("a.md" to "Ada:Person ATTENDED review:Event\n$facts", "b.md" to "Zelda:Person ATTENDED review:Event\n$facts")
+        val props = ConnectionProperties(type = DatabaseType.SQLITE, databaseName = dir.resolve("t.db").toString())
+        Drivine(DataSourceMap(mapOf("brain" to props))).use {
+            val brain = SecondBrain(it, "brain", LexicalEmbedder(), stated, resolveThreshold = Double.POSITIVE_INFINITY, say = {})
+            val extractions = brain.extractEntities(brain.ingestDocuments(docs))
+            brain.buildGraph(extractions.reversed(), brain.resolveEntities(extractions))
+            assertEquals(listOf("a.md", "b.md"), brain.graph().facts.single { f -> f.rel == Rel.USES }.sources)
+
+            val out = ByteArrayOutputStream()
+            val stdout = System.out
+            System.setOut(PrintStream(out))
+            try { brain.ask("Atlas", "Project:Atlas") } finally { System.setOut(stdout) }
+            assertTrue("Sources: Ada:Person ATTENDED review:Event, Zelda:Person ATTENDED review:Event" in out.toString(), "$out")
+            assertTrue("attended by Ada and Zelda." in out.toString(), "$out")
         }
     }
 }

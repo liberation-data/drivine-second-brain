@@ -25,7 +25,8 @@ No API keys, no network, no model download — it runs fully offline and the sam
 It reads the notes in [`docs/`](docs/), builds `brain.db` in the project root, and prints each
 step followed by a sourced answer.
 
-Requires a JDK (21+). The only dependencies are `drivine4j` and the SQLite JDBC driver.
+Requires a JDK (21+). The only dependencies are `drivine4j` and the JDBC drivers (SQLite's
+here, and Postgres's and Oracle's for [when you outgrow the file](#scale-without-a-rewrite)).
 
 ## The six steps, in the code
 
@@ -43,6 +44,7 @@ Each step is a method on [`SecondBrain`](src/main/kotlin/dev/drivine/secondbrain
 The data model — `Document`, `Entity`, and the relationship types — is in
 [`Model.kt`](src/main/kotlin/dev/drivine/secondbrain/Model.kt). Note the two annotations that do
 the work: `@FullTextIndex` on the document text and `@VectorIndex` on the entity embedding.
+`SecondBrain` creates the indexes they declare when it starts.
 
 ## What's real, and what you'd swap for production
 
@@ -52,8 +54,8 @@ models begin:
 - **The storage, resolve and retrieval are real Drivine.** `saveAll`, `loadNearest` (exact cosine
   KNN), `loadMatching` (BM25), `edges.relate`, and Cypher compiled to SQL — all running on one
   SQLite file. On SQLite the vector and full-text searches are **exact brute force**, not an ANN
-  index: perfect for a personal corpus, and they become a real ANN index unchanged on Postgres
-  (pgvector) or Oracle.
+  index: perfect for a personal corpus. On Postgres (pgvector) or Oracle the same annotations make
+  a real ANN index and a full-text index.
 - **The embedder** ([`Embedder.kt`](src/main/kotlin/dev/drivine/secondbrain/Embedder.kt)) is a
   small, dependency-free *lexical* embedder (character-trigram hashing) so the demo runs offline
   and reproducibly. It genuinely places "Sensor-X" near "Sensor X" — the duplicate is caught by
@@ -154,14 +156,18 @@ When the file isn't enough, change the connection — not the code:
 
 ```kotlin
 "brain" to ConnectionProperties(
-    type = DatabaseType.SQLITE,          // → POSTGRES / ORACLE (+ host & credentials)
+    type = DatabaseType.SQLITE,          // → POSTGRES / ORACLE / NEO4J (+ host & credentials)
     databaseName = dbFile.toString(),
 )
 ```
 
 The fragments, the `@VectorIndex`/`@FullTextIndex` annotations and every Cypher query run
-unchanged. On Postgres and Oracle the brute-force searches become real ANN and full-text
-indexes; on a graph engine (Neo4j, Memgraph, FalkorDB) the Cypher runs natively.
+unchanged. On Postgres (with pgvector) and Oracle the brute-force searches become real ANN and
+full-text indexes, created when the app starts; on a graph engine (Neo4j, Memgraph, FalkorDB) the
+Cypher runs natively. Full-text ranking on Oracle and the graph engines is the engine's own, so notes
+that score close to each other may come back in another order. Start with an empty database, and with
+a new one when you change the embedder: the vector index holds vectors of one length, and stays when
+the nodes are deleted.
 
 ## Want it finished, today?
 

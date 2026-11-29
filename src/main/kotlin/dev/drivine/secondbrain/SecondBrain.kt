@@ -4,6 +4,9 @@ import org.drivine.Drivine
 import org.drivine.manager.nodeRef
 import org.drivine.query.QuerySpecification
 import org.drivine.query.transform
+import org.drivine.schema.SchemaCatalog
+import org.drivine.schema.SchemaManager
+import org.drivine.schema.VectorDimensionProvider
 import java.nio.file.Path
 import kotlin.io.path.extension
 import kotlin.io.path.listDirectoryEntries
@@ -62,6 +65,9 @@ data class Retrieval(
  * A "second brain" built on one SQLite file with Drivine: documents -> entities ->
  * relationships -> graph -> retrieval -> sourced answer. Each of the six steps is its own
  * method so it reads top-to-bottom.
+ *
+ * Making one creates the indexes [Document] and [Entity] are annotated with. SQLite searches without them, and a
+ * server may not: Neo4j refuses a search that has no index. The embedder says how long a vector is.
  */
 class SecondBrain(
     drivine: Drivine,
@@ -73,6 +79,12 @@ class SecondBrain(
 ) {
     private val gom = drivine.graphObjectManager(database)
     private val pm = drivine.persistenceManager(database)
+
+    init {
+        val dimensions = VectorDimensionProvider { _, _ -> embedder.embed("dimensions").size }
+        val indexes = SchemaCatalog.fromFragments(dimensions, Document::class, Entity::class).forDatabase(database)
+        SchemaManager(drivine.persistenceManagerFactory, drivine.databaseRegistry, listOf(indexes)).enforce()
+    }
 
     /** Step 1 — documents in. Read the notes and store each as a full-text-searchable node. */
     fun ingestDocuments(dir: Path): List<Document> {
@@ -181,13 +193,13 @@ class SecondBrain(
 
         println("\n  answer (graph-walked, with sources):")
         val tool = findings.firstOrNull()?.tool
-        val sources = findings.mapNotNull { it.source }.distinct()
+        val sources = findings.mapNotNull { it.source }.distinct().sorted()
         val project = findings.firstOrNull()?.project ?: seedEntityId
         if (tool != null) {
             println("    $project uses $tool for telemetry.")
             println("    Sources: ${sources.joinToString(", ")}")
         }
-        val people = attendees.mapNotNull { it.person }.distinct()
+        val people = attendees.mapNotNull { it.person }.distinct().sorted()
         val event = attendees.firstOrNull()?.event
         if (people.isNotEmpty()) {
             println("    Decided at the $event, attended by ${people.joinToString(" and ")}.")
@@ -310,7 +322,7 @@ class SecondBrain(
             )
             .bind(mapOf("ids" to ids))
             .transform(Fact::class.java),
-    )
+    ).map { it.copy(sources = it.sources?.sorted()) } // collect() promises no order, and the stores' differ
 
     private fun normalise(text: String) = text.lowercase().replace(Regex("""[\s\-_]+"""), " ")
 

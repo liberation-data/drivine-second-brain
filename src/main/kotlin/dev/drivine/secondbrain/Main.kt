@@ -30,7 +30,7 @@ fun main(args: Array<String>) {
     Drivine(
         DataSourceMap(
             mapOf(
-                // One line to scale: swap DatabaseType.SQLITE for POSTGRES/ORACLE (+ host/credentials)
+                // One line to scale: swap DatabaseType.SQLITE for POSTGRES/ORACLE/NEO4J (+ host/credentials)
                 // and the same fragments and Cypher below run unchanged.
                 "brain" to ConnectionProperties(
                     type = DatabaseType.SQLITE,

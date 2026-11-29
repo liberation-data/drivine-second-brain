@@ -23,8 +23,8 @@ data class Document(
  * An entity extracted from the documents: a Person, Project, Tool or Event.
  *
  * `embedding` is vector-searchable. On SQLite the nearest-neighbour search is exact brute force
- * (cosine), not ANN — fine for a personal corpus, and it moves to a real ANN index unchanged on
- * Postgres (pgvector) or Oracle.
+ * (cosine), not ANN — fine for a personal corpus. On Postgres (pgvector) or Oracle the same annotation
+ * makes a real ANN index, which [SecondBrain] creates.
  */
 @NodeFragment(labels = ["Entity"])
 data class Entity(
