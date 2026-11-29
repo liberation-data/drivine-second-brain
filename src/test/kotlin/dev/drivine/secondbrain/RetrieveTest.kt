@@ -141,6 +141,12 @@ class RetrieveTest {
     }
 
     @Test
+    fun `a dependency is inferred for a question that names only the person`() = brain { b ->
+        val inferred = b.retrieve("Who depends on Ada?").inferred.single()
+        assertEquals("Beacon" to "Ada", inferred.from to inferred.to)
+    }
+
+    @Test
     fun `a person on both projects is not inferred`() = brain { b ->
         assertEquals(emptyList(), b.retrieve("Ravi").inferred)
         assertEquals(listOf("Ada"), b.retrieve("Ravi and Beacon").inferred.map { it.to })

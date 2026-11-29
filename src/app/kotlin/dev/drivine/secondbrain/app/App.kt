@@ -48,7 +48,7 @@ fun main(args: Array<String>) {
     val server = if (question != null) null else try {
         HttpServer.create(InetSocketAddress("127.0.0.1", port), 0)
     } catch (e: BindException) {
-        System.err.println("Port $port is in use. Is the app already open? -Dapp.port=5194 opens it on another port.")
+        System.err.println("Port $port is in use. If the app is already open, use that one: both would write brain.db. If not, -Dapp.port=5194 opens it on another port.")
         exitProcess(1)
     }
     listOf("", "-wal", "-shm").forEach { Path.of("$dbFile$it").deleteIfExists() }
