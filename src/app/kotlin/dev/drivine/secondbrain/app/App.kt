@@ -151,7 +151,7 @@ private val mapper = jacksonObjectMapper().enable(DeserializationFeature.FAIL_ON
 private fun notesPayload(brain: SecondBrain, docs: List<Document>, answers: Boolean) = mapOf(
     "answers" to answers,
     "notes" to docs.map { d ->
-        mapOf("id" to d.id, "title" to d.title, "text" to d.text, "entities" to brain.entitiesIn(d.id).map { mapOf("name" to it.name, "kind" to it.kind) })
+        mapOf("id" to d.id, "title" to d.title, "text" to d.text, "entities" to brain.entitiesIn(d.id).map { mapOf("id" to it.id, "name" to it.name, "kind" to it.kind) })
     },
 )
 

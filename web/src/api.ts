@@ -1,6 +1,6 @@
 /** What the app's server (src/app/kotlin/.../App.kt) sends. */
 
-export interface Entity { readonly name: string; readonly kind: string }
+export interface Entity { readonly id: string; readonly name: string; readonly kind: string }
 export interface Note { readonly id: string; readonly title: string; readonly text: string; readonly entities: readonly Entity[] }
 export interface Notes { readonly answers: boolean; readonly notes: readonly Note[] }
 

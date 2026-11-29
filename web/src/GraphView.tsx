@@ -7,6 +7,8 @@ const ROW_H = 40
 const NODE_W = 104
 const NODE_H = 30
 const NAME_CHARS = 14
+/** Smaller than this its names can't be read: the pane scrolls instead. */
+const MIN_SCALE = 0.75
 
 /**
  * The graph, drawn: a column for each kind of entity, the facts as lines, and what a rule infers as a dashed one. The
@@ -35,11 +37,14 @@ export function GraphView({ graph, found }: { graph: Graph; found?: Found }) {
     if (!a || !b) return ''
     // A line that skips a column goes round what's in it, or it would look like a line to that.
     const skips = Math.abs(a.x - b.x) > (1.5 * W) / kinds.length
-    const round = a.y < (H + 20) / 2 ? -60 : 60
-    return skips ? `M${a.x},${a.y} Q${(a.x + b.x) / 2},${a.y + round} ${b.x},${b.y}` : `M${a.x},${a.y} L${b.x},${b.y}`
+    // Further round for each column skipped, but its middle, halfway to the control point, stays in the picture.
+    const mid = (a.y + b.y) / 2
+    const round = 90 * (Math.round((Math.abs(a.x - b.x) * kinds.length) / W) - 1)
+    const bend = a.y < (H + 20) / 2 ? Math.max(a.y - round, 44 - mid) : Math.min(a.y + round, 2 * (H - 4) - mid)
+    return skips ? `M${a.x},${a.y} Q${(a.x + b.x) / 2},${bend} ${b.x},${b.y}` : `M${a.x},${a.y} L${b.x},${b.y}`
   }
   return (
-    <svg className={`graph${lit.size ? ' asked' : ''}`} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={describe(graph, inferred)}>
+    <svg className={`graph${lit.size ? ' asked' : ''}`} style={{ minWidth: W * MIN_SCALE, minHeight: H * MIN_SCALE }} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={describe(graph, inferred)}>
       {kinds.map((k, c) => <text key={k} className="kind" x={((c + 0.5) * W) / kinds.length} y={14}>{k}</text>)}
       {graph.facts.filter((f) => !lit.has(key(f))).map((f) => <path key={key(f)} className="edge" d={line(f)} />)}
       {graph.facts.filter((f) => lit.has(key(f))).map((f) => <path key={key(f)} className="edge lit" d={line(f)} />)}

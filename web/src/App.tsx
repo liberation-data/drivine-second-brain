@@ -79,7 +79,7 @@ function Brain() {
 
 function NotesPane({ notes, selected, onSelect }: { notes: readonly Note[]; selected: string; onSelect: (id: string) => void }) {
   const shown = notes.find((n) => n.id === selected)
-  const entities = new Set(notes.flatMap((n) => n.entities.map((e) => e.name))).size
+  const entities = new Set(notes.flatMap((n) => n.entities.map((e) => e.id))).size
   return (
     <Pane
       header={<PaneHeader title="Notes" />}

@@ -184,6 +184,11 @@ class ServerTest {
     }
 
     @Test
+    fun `a note's entities have ids, for the page to count two of one name as two`() = serving(null) { port ->
+        assertContains(send(port, "GET", "/api/notes"), """{"id":"person:ada","name":"Ada","kind":"Person"}""")
+    }
+
+    @Test
     fun `a failing answer is an error event`() = serving({ _, _, _, _ -> error("out of memory") }) { port ->
         assertContains(ask(port, "Beacon"), "event: error\ndata: {\"message\":\"out of memory\"}")
     }
