@@ -8,9 +8,9 @@ import org.liberationdata.fornax.llama.LlamaModel
 /** A note the answer may cite, numbered as the model saw it: `[1]` in the answer is `sources[0]`. */
 data class Source(val n: Int, val id: String, val title: String)
 
-/** The notes an answer may cite, numbered: full-text's ranking first, then any other note a fact rests on. */
+/** The notes an answer may cite, numbered: full-text's ranking first, then any other note a fact rests on, an inference's before the rest. */
 fun sourcesOf(found: Retrieval, notes: Map<String, Document>): List<Source> {
-    val ordered = (found.notes.map { it.document } + found.facts.flatMap { it.sources.orEmpty() }.mapNotNull { notes[it] })
+    val ordered = (found.notes.map { it.document } + (found.inferred.flatMap { it.because } + found.facts).flatMap { it.sources.orEmpty() }.mapNotNull { notes[it] })
         .distinctBy { it.id }
     return ordered.mapIndexed { k, d -> Source(k + 1, d.id, d.title) }
 }
@@ -23,18 +23,21 @@ private const val MAX_TITLE_CHARS = 120
 
 /**
  * The prompt: the question, the facts and the notes, numbered as [sources] numbers them. What doesn't fit the model's
- * context is cut: facts after the first few thousand characters, sources after the first twenty, and the end of a long
+ * context is cut: facts (and those behind an inference) past the first few thousand characters, sources after the first twenty, and the end of a long
  * note (the notes share the room evenly).
  */
 internal fun promptFor(question: String, found: Retrieval, sources: List<Source>, notes: Map<String, Document>): String {
     val shown = sources.take(20)
     val number = shown.associate { it.id to it.n }
-    var room = MAX_FACT_CHARS
+    fun List<String>.within(chars: Int): List<String> {
+        var room = chars
+        return filter { line -> (line.length + 2 <= room).also { if (it) room -= line.length + 2 } }
+    }
     fun stated(f: Fact) = "${f.from} ${f.rel} ${f.to} ${f.sources.orEmpty().mapNotNull { number[it] }.joinToString("") { "[$it]" }}".trimEnd()
     val inferred = found.inferred.map { i ->
-        "- ${i.from} ${i.rel} ${i.to} (inferred: ${i.because.joinToString("; ", transform = ::stated)})"
+        "- ${i.from} ${i.rel} ${i.to} (inferred: ${i.because.map(::stated).within(MAX_FACT_CHARS / 2).joinToString("; ")})"
     }
-    val facts = (inferred + found.facts.map { "- ${stated(it)}" }).takeWhile { room -= it.length + 1; room >= 0 }.joinToString("\n")
+    val facts = (inferred + found.facts.map { "- ${stated(it)}" }).within(MAX_FACT_CHARS).joinToString("\n")
     val share = MAX_NOTE_CHARS / shown.size.coerceAtLeast(1)
     val excerpts = shown.joinToString("\n\n") { s ->
         val text = notes.getValue(s.id).text.trim()

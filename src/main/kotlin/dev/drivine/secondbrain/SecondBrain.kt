@@ -19,11 +19,20 @@ data class Attendance(val event: String?, val person: String?)
 /** An entity as the graph holds it, without its embedding. */
 data class EntityRef(val id: String?, val name: String?, val kind: String?)
 
-/** One typed edge between two entities, with the ids of the notes that mention both ends: two notes can share a title. */
-data class Fact(val from: String?, val rel: String?, val to: String?, val sources: List<String>?)
+/**
+ * One typed edge between two entities, with the ids of the notes that mention both ends: two notes can share a title.
+ * The ends have their ids too, since two entities can share a name.
+ */
+data class Fact(
+    val from: String?, val rel: String?, val to: String?, val sources: List<String>?,
+    val fromId: String? = null, val toId: String? = null,
+)
 
 /** A fact no note states, and the stated facts a rule drew it from. Each of those carries its own notes. */
-data class Inferred(val from: String, val rel: String, val to: String, val because: List<Fact>)
+data class Inferred(
+    val from: String, val rel: String, val to: String, val because: List<Fact>,
+    val fromId: String? = null, val toId: String? = null,
+)
 
 /** The four ends [SecondBrain] joins to infer that a project depends on a person's work. */
 data class Dependency(
@@ -118,19 +127,20 @@ class SecondBrain(
 
     /** Step 4 — graph. Create the typed edges and a provenance edge back to each source note. */
     fun buildGraph(extractions: List<Pair<Document, Extraction>>, canonical: Map<String, String>) {
-        var edges = 0
+        // Two notes can say the same thing, and relating twice is still one edge.
+        val edges = mutableSetOf<Triple<String, String, String>>()
         for ((doc, ex) in extractions) {
             for (r in ex.rels) {
                 val from = canonical.getValue(r.fromId)
                 val to = canonical.getValue(r.toId)
-                if (gom.edges.relate(nodeRef<Entity>(from), nodeRef<Entity>(to), r.type)) edges++
+                if (gom.edges.relate(nodeRef<Entity>(from), nodeRef<Entity>(to), r.type)) edges += Triple(from, r.type, to)
             }
             for (m in ex.mentions) {
                 val from = canonical.getValue(m.id)
-                if (gom.edges.relate(nodeRef<Entity>(from), nodeRef<Document>(doc.id), Rel.MENTIONED_IN)) edges++
+                if (gom.edges.relate(nodeRef<Entity>(from), nodeRef<Document>(doc.id), Rel.MENTIONED_IN)) edges += Triple(from, Rel.MENTIONED_IN, doc.id)
             }
         }
-        say("  [4] graph     : $edges edges (typed relationships + provenance)")
+        say("  [4] graph     : ${edges.size} edges (typed relationships + provenance)")
     }
 
     /**
@@ -209,7 +219,7 @@ class SecondBrain(
         // Only what the question names: the top note's entities are a guess, too thin to infer from.
         val inferred = if (seededBy == NAMED) dependencies(ids) else emptyList()
         // What an inference rests on can be further away than the walk goes, and it is shown with its notes too.
-        val facts = (factsAround((ids + neighbours(ids)).distinct()) + inferred.flatMap { it.because }).distinctBy { Triple(it.from, it.rel, it.to) }
+        val facts = (factsAround((ids + neighbours(ids)).distinct()) + inferred.flatMap { it.because }).distinctBy { Triple(it.fromId, it.rel, it.toId) }
         return Retrieval(notes, seeds, seededBy, facts, inferred)
     }
 
@@ -231,12 +241,14 @@ class SecondBrain(
                 .bind(mapOf("ids" to ids))
                 .transform(Dependency::class.java),
         )
-        return found.groupBy { it.projectId to it.personId }.values.map { paths ->
+        // Sorted, as a query without an order comes back in the store's: the same question reads the same every time.
+        val ordered = found.sortedWith(compareBy({ it.project }, { it.person }, { it.projectId }, { it.personId }, { it.tool }, { it.toolId }, { it.builderId }))
+        return ordered.groupBy { it.projectId to it.personId }.values.map { paths ->
             val stated = factsAround(paths.flatMap { listOf(it.projectId, it.toolId, it.builderId, it.personId) }.distinct())
-            fun fact(from: String, rel: String, to: String) = stated.first { it.from == from && it.rel == rel && it.to == to }
+            fun fact(from: String, rel: String, to: String) = stated.first { it.fromId == from && it.rel == rel && it.toId == to }
             Inferred(paths[0].project, DEPENDS_ON_WORK_OF, paths[0].person, paths.flatMap {
-                listOf(fact(it.project, Rel.REUSES, it.tool), fact(it.builder, Rel.USES, it.tool), fact(it.person, Rel.WORKS_ON, it.builder))
-            }.distinct())
+                listOf(fact(it.projectId, Rel.REUSES, it.toolId), fact(it.builderId, Rel.USES, it.toolId), fact(it.personId, Rel.WORKS_ON, it.builderId))
+            }.distinct(), paths[0].projectId, paths[0].personId)
         }
     }
 
@@ -293,7 +305,7 @@ class SecondBrain(
                 MATCH (a:Entity)-[r]->(b:Entity) WHERE a.id IN ${'$'}ids OR b.id IN ${'$'}ids
                 OPTIONAL MATCH (a)-[:MENTIONED_IN]->(d:Document)<-[:MENTIONED_IN]-(b)
                 WITH a, r, b, collect(DISTINCT d.id) AS sources
-                RETURN { from: a.name, rel: type(r), to: b.name, sources: sources } AS result
+                RETURN { from: a.name, rel: type(r), to: b.name, sources: sources, fromId: a.id, toId: b.id } AS result
                 """.trimIndent(),
             )
             .bind(mapOf("ids" to ids))

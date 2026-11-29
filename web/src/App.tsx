@@ -202,7 +202,9 @@ function AskPane({ answers, notes, onCite }: { answers: boolean; notes: readonly
       </div>
     </Pane>
   )
-  if (!graphs) return asking
+  // Nothing to draw: the notes' entities are whatever the extractor knows, which can be none.
+  if (!graphs?.resolved.entities.length) return asking
+  const merge = mergeLabel(graphs)
   return (
     <Split
       orientation="vertical"
@@ -213,7 +215,7 @@ function AskPane({ answers, notes, onCite }: { answers: boolean; notes: readonly
       side={
         <Pane
           label="Graph"
-          header={<PaneHeader title="Graph" actions={<Toggle checked={resolved} onChange={setResolved} label="Merge Sensor-X and Sensor X" disabled={busy} />} />}
+          header={<PaneHeader title="Graph" actions={merge && <Toggle checked={resolved} onChange={setResolved} label={merge} disabled={busy} />} />}
         >
           <GraphView graph={resolved ? graphs.resolved : graphs.unresolved} found={drawn} />
         </Pane>
@@ -222,6 +224,16 @@ function AskPane({ answers, notes, onCite }: { answers: boolean; notes: readonly
       {asking}
     </Split>
   )
+}
+
+/** What the switch merges, named when it is one pair of spellings; none, and so no switch, if nothing was merged. */
+function mergeLabel({ resolved, unresolved }: Graphs): string | undefined {
+  const kept = new Set(resolved.entities.map((e) => e.id))
+  const gone = unresolved.entities.filter((e) => !kept.has(e.id))
+  if (!gone.length) return undefined
+  const spelling = (name: string) => name.toLowerCase().replace(/[\s\-_]+/g, ' ')
+  const into = gone.length === 1 ? resolved.entities.find((e) => e.kind === gone[0].kind && spelling(e.name) === spelling(gone[0].name)) : undefined
+  return into ? `Merge ${into.name} and ${gone[0].name}` : 'Merge duplicates'
 }
 
 /** An answer: its text with each [n] a button that opens that note, the notes it cites, and how retrieval found them. */
@@ -278,7 +290,7 @@ function HowFound({ found, notes, answers }: { found: Found; notes: readonly Not
         ))}
       </ul>
       {found.inferred.map((i) => (
-        <p key={`${i.from} ${i.to}`}>
+        <p key={`${i.fromId} ${i.toId}`}>
           <strong>No note says</strong> {i.from} {words(i.rel)} {i.to}. A Cypher rule inferred it: {i.because.map((f) => `${f.from} ${words(f.rel)} ${f.to} ${f.sources.map((id) => numbers.get(id)).filter(Boolean).map((n) => `[${n}]`).join('')}`).join('; ')}.
         </p>
       ))}

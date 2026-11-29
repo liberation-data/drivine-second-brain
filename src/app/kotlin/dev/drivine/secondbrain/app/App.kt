@@ -1,5 +1,6 @@
 package dev.drivine.secondbrain.app
 
+import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.sun.net.httpserver.HttpExchange
@@ -60,8 +61,8 @@ fun main(args: Array<String>) {
     val extractions = brain.extractEntities(docs)
     brain.buildGraph(extractions, brain.resolveEntities(extractions))
     val notes = docs.associateBy { it.id }
-    // The same notes with the duplicate left in, so the page can show what resolving it is worth.
-    val (unresolved, unresolvedFile) = unresolvedBrain(embedder, docs)
+    // The same notes with the duplicate left in, so the page can show what resolving it is worth. Only the page asks it.
+    val unresolved = if (server == null) null else unresolvedBrain(embedder, docs)
 
     val answerer = if (noLlm) null else {
         println("\nLoading the answer model (Qwen3 4B Instruct, on this machine)…")
@@ -82,27 +83,31 @@ fun main(args: Array<String>) {
             answerer.answer(question, found, sources, notes) { print(it); System.out.flush() }
             println()
         }
-        answerer?.close(); drivine.close(); unresolvedFile.close(); (embedder as? AutoCloseable)?.close()
+        answerer?.close(); drivine.close(); (embedder as? AutoCloseable)?.close()
         return
     }
 
     server!!
-    serve(server, brain, unresolved, docs, answerer?.let { a -> { q, found, sources, onToken -> a.answer(q, found, sources, notes, onToken) } })
+    serve(server, brain, unresolved!!, docs, answerer?.let { a -> { q, found, sources, onToken -> a.answer(q, found, sources, notes, onToken) } })
     val url = "http://127.0.0.1:$port/"
     println("\nSecond brain is open at $url (Ctrl+C to stop)")
     if ("--no-open" !in args) runCatching { if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI(url)) }
-    Runtime.getRuntime().addShutdownHook(Thread { server.stop(0); answerer?.close(); drivine.close(); unresolvedFile.close(); (embedder as? AutoCloseable)?.close() })
+    Runtime.getRuntime().addShutdownHook(Thread { server.stop(0); answerer?.close(); drivine.close(); (embedder as? AutoCloseable)?.close() })
 }
 
-/** A second brain of the same notes whose duplicates are never resolved, in a file of its own that goes when the app does. */
-private fun unresolvedBrain(embedder: Embedder, docs: List<Document>): Pair<SecondBrain, AutoCloseable> {
+/**
+ * A second brain of the same notes whose duplicates are never resolved, in a file of its own that goes when the app
+ * does, however it ends: the answer model is still to load, and may fail to, or be stopped by a Ctrl+C.
+ */
+private fun unresolvedBrain(embedder: Embedder, docs: List<Document>): SecondBrain {
     val dir = Files.createTempDirectory("second-brain")
     val drivine = Drivine(DataSourceMap(mapOf("brain" to ConnectionProperties(type = DatabaseType.SQLITE, databaseName = dir.resolve("unresolved.db").toString()))))
+    Runtime.getRuntime().addShutdownHook(Thread { drivine.close(); dir.toFile().deleteRecursively() })
     val brain = SecondBrain(drivine, "brain", embedder, RuleExtractor(), resolveThreshold = Double.POSITIVE_INFINITY, say = {})
     brain.ingestDocuments(Path.of("docs"))
     val extractions = brain.extractEntities(docs)
     brain.buildGraph(extractions, brain.resolveEntities(extractions))
-    return brain to AutoCloseable { drivine.close(); dir.toFile().deleteRecursively() }
+    return brain
 }
 
 /** Writes an answer to a question from what retrieval found, streaming it as it goes: [Answerer], but in tests. */
@@ -140,7 +145,8 @@ private fun HttpServer.route(path: String, method: String, handle: (HttpExchange
     }
 }
 
-private val mapper = jacksonObjectMapper()
+// A null "resolved" is refused, where Jackson would read it as false and answer from the other brain.
+private val mapper = jacksonObjectMapper().enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
 
 private fun notesPayload(brain: SecondBrain, docs: List<Document>, answers: Boolean) = mapOf(
     "answers" to answers,

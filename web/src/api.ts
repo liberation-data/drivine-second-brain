@@ -4,9 +4,10 @@ export interface Entity { readonly name: string; readonly kind: string }
 export interface Note { readonly id: string; readonly title: string; readonly text: string; readonly entities: readonly Entity[] }
 export interface Notes { readonly answers: boolean; readonly notes: readonly Note[] }
 
-export interface Fact { readonly from: string; readonly rel: string; readonly to: string; readonly sources: readonly string[] }
+/** The ends have ids too: two entities can share a name. */
+export interface Fact { readonly from: string; readonly fromId: string; readonly rel: string; readonly to: string; readonly toId: string; readonly sources: readonly string[] }
 /** A fact no note states, and the stated facts a rule drew it from. */
-export interface Inferred { readonly from: string; readonly rel: string; readonly to: string; readonly because: readonly Fact[] }
+export interface Inferred { readonly from: string; readonly fromId: string; readonly rel: string; readonly to: string; readonly toId: string; readonly because: readonly Fact[] }
 export interface Graph { readonly entities: readonly { readonly id: string; readonly name: string; readonly kind: string }[]; readonly facts: readonly Fact[] }
 /** The graph with the duplicate merged, and without. */
 export interface Graphs { readonly resolved: Graph; readonly unresolved: Graph }

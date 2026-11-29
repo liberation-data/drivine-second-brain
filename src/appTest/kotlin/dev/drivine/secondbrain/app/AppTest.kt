@@ -1,14 +1,17 @@
 package dev.drivine.secondbrain.app
 
 import com.sun.net.httpserver.HttpServer
+import dev.drivine.secondbrain.DemoModel
 import dev.drivine.secondbrain.Document
 import dev.drivine.secondbrain.EntityRef
 import dev.drivine.secondbrain.Fact
 import dev.drivine.secondbrain.FoundNote
+import dev.drivine.secondbrain.Inferred
 import dev.drivine.secondbrain.LexicalEmbedder
 import dev.drivine.secondbrain.Retrieval
 import dev.drivine.secondbrain.RuleExtractor
 import dev.drivine.secondbrain.SecondBrain
+import dev.drivine.secondbrain.howToGet
 import org.drivine.Drivine
 import org.drivine.connection.ConnectionProperties
 import org.drivine.connection.DataSourceMap
@@ -66,6 +69,64 @@ class SourcesTest {
         // 8192 tokens, less 300 for the answer and 250 for the system prompt and the chat template, at two characters each.
         val prompt = promptFor("Q".repeat(500), found, sourcesOf(found, all), all)
         assertTrue(prompt.length <= (8192 - 300 - 250) * 2, "${prompt.length}")
+    }
+
+    private val depends = Fact("Beacon", "REUSES", "Sensor-X", listOf("b.md"))
+
+    private fun inferring(found: Retrieval, vararg because: Fact) =
+        found.copy(inferred = listOf(Inferred("Beacon", "DEPENDS_ON_WORK_OF", "Ada", because.toList())), facts = found.facts + because)
+
+    @Test
+    fun `an inference is in the prompt first, with the facts behind it and their notes`() {
+        val found = inferring(found(listOf(a, b), listOf("a.md")), depends)
+        assertContains(
+            promptFor("Q", found, sourcesOf(found, notes), notes),
+            "):\n- Beacon DEPENDS_ON_WORK_OF Ada (inferred: Beacon REUSES Sensor-X [2])\n- X R Y [1]\n- Beacon REUSES Sensor-X [2]",
+        )
+    }
+
+    @Test
+    fun `an inference with more behind it than fits is still in the prompt, and so are the facts`() {
+        val found = inferring(found(listOf(a, b), listOf("a.md")), *Array(400) { depends.copy(to = "Tool $it") })
+        val prompt = promptFor("Q", found, sourcesOf(found, notes), notes)
+        assertContains(prompt, "- Beacon DEPENDS_ON_WORK_OF Ada (inferred: Beacon REUSES Tool 0 [2]; ")
+        assertContains(prompt, "\n- X R Y [1]")
+    }
+
+    @Test
+    fun `a fact too long for the prompt doesn't take the ones after it along`() {
+        val found = found(listOf(a, b), listOf("a.md")).let { it.copy(facts = listOf(depends.copy(to = "T".repeat(5000))) + it.facts) }
+        assertContains(promptFor("Q", found, sourcesOf(found, notes), notes), "- X R Y [1]")
+    }
+
+    @Test
+    fun `the notes an inference rests on are among those the prompt has room for`() {
+        val docs = (1..40).map { Document("$it.md", "Note $it", "text") }
+        val all = docs.associateBy { it.id } + notes
+        val found = inferring(found(docs.take(3), *Array(40) { listOf("${it + 1}.md") }), depends)
+        assertContains(promptFor("Q", found, sourcesOf(found, all), all), "(inferred: Beacon REUSES Sensor-X [4])")
+    }
+}
+
+class ModelsTest {
+    @Test
+    fun `with every model here there is nothing to say`() = assertEquals(null, howToGet(emptyList()))
+
+    @Test
+    fun `only the missing models are asked for, with fornax and with JBang`() {
+        val message = howToGet(listOf(DemoModel.ANSWERS))!!
+        assertContains(message, "\n    fornax pull qwen3-4b ")
+        assertContains(message, "\n    jbang fornax@liberation-data/fornax pull qwen3-4b ")
+        assertFalse("Embedding" in message)
+        val both = howToGet(DemoModel.entries)!!
+        DemoModel.entries.forEach { assertContains(both, "\n    fornax pull ${it.reference} ") }
+    }
+
+    @Test
+    fun `the embedder pulled is the one that is loaded`() {
+        val (repo, quant) = DemoModel.EMBEDDING.reference.split(':')
+        assertEquals(repo, DemoModel.EMBEDDING.weights.repo)
+        assertContains(DemoModel.EMBEDDING.weights.modelFile, quant)
     }
 }
 
@@ -134,7 +195,7 @@ class ServerTest {
 
     @Test
     fun `malformed questions are refused`() = serving(echo) { port ->
-        listOf("", "null", "[]", "{", "{}", """{"question":null}""", """{"question":"  "}""", """{"question":"${"x".repeat(501)}"}""").forEach {
+        listOf("", "null", "[]", "{", "{}", """{"question":null}""", """{"question":"  "}""", """{"question":"${"x".repeat(501)}"}""", """{"question":"Beacon","resolved":null}""", """{"question":"Beacon","resolved":"maybe"}""").forEach {
             assertEquals(400, status(send(port, "POST", "/api/ask", it)), it)
         }
     }

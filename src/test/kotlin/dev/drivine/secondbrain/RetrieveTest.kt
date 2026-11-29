@@ -4,6 +4,8 @@ import org.drivine.Drivine
 import org.drivine.connection.ConnectionProperties
 import org.drivine.connection.DataSourceMap
 import org.drivine.connection.DatabaseType
+import org.drivine.query.QuerySpecification
+import org.drivine.query.transform
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.createDirectory
@@ -155,5 +157,99 @@ class RetrieveTest {
         val found = b.retrieve("what is the driver")
         assertEquals("mentioned in the top note", found.seededBy)
         assertEquals(emptyList(), found.inferred)
+    }
+
+    /** Each line of a note is a fact, its ends spelt name:Kind, so two things can share a name. */
+    private val stated = Extractor { doc ->
+        fun mention(end: String) = end.split(':').let { (name, kind) -> Mention("$kind:$name", name, kind) }
+        val facts = doc.text.lines().map { it.split(' ') }
+        Extraction(
+            facts.flatMap { (from, _, to) -> listOf(mention(from), mention(to)) }.distinct(),
+            facts.map { (from, rel, to) -> RelEdge(mention(from).id, rel, mention(to).id) },
+        )
+    }
+
+    private fun inferredFrom(question: String, vararg facts: String, use: (Retrieval) -> Unit) =
+        brain(notes(*facts.mapIndexed { k, f -> "$k.md" to f }.toTypedArray()), stated) { b -> use(b.retrieve(question)) }
+
+    @Test
+    fun `an inference rests on the things it joined, not on others of the same name`() = inferredFrom(
+        "Beacon",
+        "Juno:Person USES Scope:Tool",
+        "Juno:Project USES Scope:Tool",
+        "Beacon:Project REUSES Scope:Tool",
+        "Ravi:Person WORKS_ON Juno:Project",
+    ) { found ->
+        val because = found.inferred.single().because
+        assertEquals(listOf("2.md"), because[0].sources)
+        assertEquals("Project:Juno" to listOf("1.md"), because[1].fromId to because[1].sources)
+        assertEquals(2, found.facts.count { it.from == "Juno" && it.rel == Rel.USES }, "two things named Juno use it")
+    }
+
+    @Test
+    fun `two projects of one name are two inferences`() = inferredFrom(
+        "Beacon",
+        "Atlas:Project USES Scope:Tool",
+        "Beacon:Project REUSES Scope:Tool",
+        "Beacon:Programme REUSES Scope:Tool",
+        "Ravi:Person WORKS_ON Atlas:Project",
+    ) { found -> assertEquals(setOf("Project:Beacon", "Programme:Beacon"), found.inferred.map { it.fromId }.toSet()) }
+
+    @Test
+    fun `a dependency reached by two tools is inferred once, from each fact once`() = inferredFrom(
+        "Beacon",
+        "Atlas:Project USES Scope:Tool",
+        "Atlas:Project USES Lathe:Tool",
+        "Beacon:Project REUSES Scope:Tool",
+        "Beacon:Project REUSES Lathe:Tool",
+        "Ravi:Person WORKS_ON Atlas:Project",
+        "Zelda:Person WORKS_ON Atlas:Project",
+    ) { found ->
+        assertEquals(listOf("Ravi", "Zelda"), found.inferred.map { it.to })
+        assertTrue(found.inferred.all { it.because.size == 5 && it.because.distinct().size == 5 })
+    }
+
+    @Test
+    fun `a project reusing its own tool depends on no one`() = inferredFrom(
+        "Atlas",
+        "Atlas:Project USES Scope:Tool",
+        "Atlas:Project REUSES Scope:Tool",
+        "Ravi:Person WORKS_ON Atlas:Project",
+    ) { found -> assertEquals(emptyList(), found.inferred) }
+
+    @Test
+    fun `what is inferred comes in the same order however the notes are ordered`() = inferredFrom(
+        "Beacon",
+        "Zelda:Person WORKS_ON Atlas:Project",
+        "Ravi:Person WORKS_ON Atlas:Project",
+        "Beacon:Project REUSES Scope:Tool",
+        "Atlas:Project USES Scope:Tool",
+    ) { found -> assertEquals(listOf("Ravi", "Zelda"), found.inferred.map { it.to }) }
+
+    @Test
+    fun `the graph is every entity and the typed edges alone`() = brain { b ->
+        val graph = b.graph()
+        assertEquals(setOf("Ada", "Ravi", "Atlas", "Beacon", "Sensor-X", "design review"), graph.entities.map { it.name }.toSet())
+        assertTrue(graph.facts.none { it.rel == Rel.MENTIONED_IN })
+    }
+
+    @Test
+    fun `a graph of nothing is empty`() =
+        brain(notes("a.md" to "hello")) { b -> assertEquals(Graph(emptyList(), emptyList()), b.graph()) }
+
+    @Test
+    fun `the edges counted are the edges in the graph, each once however many notes say it`() {
+        val said = mutableListOf<String>()
+        val props = ConnectionProperties(type = DatabaseType.SQLITE, databaseName = dir.resolve("t.db").toString())
+        Drivine(DataSourceMap(mapOf("brain" to props))).use {
+            val brain = SecondBrain(it, "brain", LexicalEmbedder(), RuleExtractor(), say = said::add)
+            val extractions = brain.extractEntities(brain.ingestDocuments(Path.of("docs")))
+            brain.buildGraph(extractions, brain.resolveEntities(extractions))
+            val stored = it.persistenceManager("brain").query(
+                QuerySpecification.withStatement("MATCH ()-[r]->() RETURN count(r) AS result").transform(Int::class.javaObjectType),
+            ).single()
+            assertEquals(21, stored)
+            assertTrue(said.last().contains(": 21 edges"), said.last())
+        }
     }
 }
