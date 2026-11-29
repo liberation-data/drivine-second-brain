@@ -14,6 +14,9 @@ dependencies {
     implementation("org.drivine:drivine4j:0.9.0")
     // The SQLite backend. drivine4j requires >= 3.53.2.0 for compiled Cypher.
     implementation("org.xerial:sqlite-jdbc:3.53.2.0")
+    // The servers' drivers, so that moving to one is the connection alone. The graph engines' come with drivine4j.
+    runtimeOnly("org.postgresql:postgresql:42.7.8")
+    runtimeOnly("com.oracle.database.jdbc:ojdbc11:23.9.0.25.07")
     // Quiet the "no SLF4J providers" notice — drivine4j logs through SLF4J; this is a no-op binding.
     runtimeOnly("org.slf4j:slf4j-nop:2.0.16")
     testImplementation(kotlin("test-junit5"))
