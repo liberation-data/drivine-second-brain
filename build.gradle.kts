@@ -78,3 +78,40 @@ tasks.register<JavaExec>("runFornax") {
         if (k.toString().startsWith("fornax.")) systemProperty(k.toString(), v.toString())
     }
 }
+
+// --- Optional: the second brain as an app -------------------------------------------------------
+// `./gradlew app` builds the same brain with fornax4j embeddings, loads a local model (Qwen3 4B
+// Instruct, ~2.5 GB on first run) to write answers, and serves a page on http://127.0.0.1:5193.
+// The page is built from web/ (npm) into src/app/resources/web, which is committed, so running the
+// app needs only a JDK. Same needs as runFornax: JDK 22+ and a GPU, or -Dfornax.allowCpu=true.
+sourceSets {
+    create("app") {
+        compileClasspath += sourceSets["main"].output + sourceSets["fornax"].output
+        runtimeClasspath += sourceSets["main"].output + sourceSets["fornax"].output
+    }
+}
+
+configurations["appImplementation"].extendsFrom(configurations["fornaxImplementation"])
+configurations["appRuntimeOnly"].extendsFrom(configurations["fornaxRuntimeOnly"])
+listOf("appCompileClasspath", "appRuntimeClasspath").forEach { name ->
+    configurations[name].attributes {
+        attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 22)
+    }
+}
+
+dependencies {
+    // Already on the classpath through drivine4j; named here because the app uses it directly.
+    "appImplementation"("com.fasterxml.jackson.module:jackson-module-kotlin:2.19.2")
+}
+
+tasks.register<JavaExec>("app") {
+    group = "application"
+    description = "Run the second brain as an app on http://127.0.0.1:5193 (local embeddings and a local answer model via fornax4j)."
+    mainClass.set("dev.drivine.secondbrain.app.AppKt")
+    classpath = sourceSets["app"].runtimeClasspath
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    for ((k, v) in System.getProperties()) {
+        val key = k.toString()
+        if (key.startsWith("fornax.") || key.startsWith("app.")) systemProperty(key, v.toString())
+    }
+}

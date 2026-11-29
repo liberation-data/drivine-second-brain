@@ -82,6 +82,39 @@ Needs JDK 22+ (fornax4j's native engine). Now the whole second brain — embeddi
 full-text and vector search — runs locally end to end, and still in one SQLite file. The rest of
 the pipeline is byte-for-byte the same; only the `Embedder` changed.
 
+## The app
+
+The same second brain with a page to ask it questions: your notes on one side, an answer with its
+sources on the other, each source a click away from the note it came from.
+
+```bash
+./gradlew app                           # http://127.0.0.1:5193, on a GPU (Vulkan on Linux, Metal on macOS)
+./gradlew app -Dfornax.allowCpu=true    # on the CPU (the model's answers will be slow)
+./gradlew app --args="--ask 'Who leads Beacon?'"   # one question in the terminal, no page
+./gradlew app --args="--no-llm" -Dapp.lexical=true # no models at all: what retrieval finds, no written answer
+```
+
+Ask anything about the notes:
+
+1. Full-text (BM25) finds the notes the question is about.
+2. The entities the question names ("Sensor X" finds Sensor-X) start the graph walk. A question that
+   names none starts from the entities of the note full-text ranked first.
+3. The walk gathers every fact within two hops, each with the notes that mention both its ends.
+4. A local model, Qwen3 4B Instruct through fornax4j, writes the answer from those facts and notes
+   alone, and cites them. The first run downloads it (~2.5 GB); after that everything runs offline,
+   and nothing leaves your machine.
+
+The page is [desk](https://github.com/liberation-data/desk), from `web/`, built into
+`src/app/resources/web` (committed, so running the app needs no Node). To change it: `cd web`,
+`npm install`, then `npm run dev` with `./gradlew app --args="--no-open"` running, and
+`npm run build` to rebuild what ships.
+
+**To try your own notes,** put Markdown files in `docs/`. The sample extractor only knows the sample
+notes' people, projects, tools and events (it is rules, not a model), so your notes will be found by
+full-text search, but their entities won't be in the graph until you write an `Extractor` for them.
+Connecting live systems, deciding who can see what, and agents that act on what they find are the
+rest of the way to production — which is what [Embabel Worlds](https://worlds.embabel.com) is.
+
 ## Scale without a rewrite
 
 When the file isn't enough, change the connection — not the code:

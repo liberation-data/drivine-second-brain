@@ -16,6 +16,26 @@ data class Finding(val project: String?, val tool: String?, val source: String?)
 /** A person who attended the event where a project was discussed. */
 data class Attendance(val event: String?, val person: String?)
 
+/** An entity as the graph holds it, without its embedding. */
+data class EntityRef(val id: String?, val name: String?, val kind: String?)
+
+/** One typed edge between two entities, with the titles of the notes that mention both ends. */
+data class Fact(val from: String?, val rel: String?, val to: String?, val sources: List<String>?)
+
+/** A note found by full-text search, and its BM25 score. */
+data class FoundNote(val document: Document, val score: Double)
+
+/**
+ * What [SecondBrain.retrieve] found for a question: the notes full-text search ranked, the entities the question
+ * is about (and how they were found), and the facts the graph holds around them.
+ */
+data class Retrieval(
+    val notes: List<FoundNote>,
+    val seeds: List<EntityRef>,
+    val seededBy: String,
+    val facts: List<Fact>,
+)
+
 /**
  * A "second brain" built on one SQLite file with Drivine: documents -> entities ->
  * relationships -> graph -> retrieval -> sourced answer. Each of the six steps is its own
@@ -149,4 +169,75 @@ class SecondBrain(
             println("    Decided at the $event, attended by ${people.joinToString(" and ")}.")
         }
     }
+
+    /**
+     * Retrieval for any question, as the app uses it: full-text finds the notes, the question's entities seed the
+     * graph walk, and the walk returns every fact within two hops of them, each with the notes it rests on.
+     *
+     * The entities are the ones the question names (spelling-insensitive, so "Sensor X" finds "Sensor-X"). A question
+     * that names none is seeded by the entities of the note full-text ranked first.
+     */
+    fun retrieve(question: String, topNotes: Int = 3): Retrieval {
+        val notes = gom.loadMatching(Document::class.java, question, topK = topNotes)
+            .map { FoundNote(it.value, it.score) }
+        val asked = normalise(question)
+        var seeds = allEntities().filter { e ->
+            e.name?.let { Regex("""\b${Regex.escape(normalise(it))}\b""").containsMatchIn(asked) } == true
+        }
+        var seededBy = "named in the question"
+        if (seeds.isEmpty() && notes.isNotEmpty()) {
+            seeds = entitiesIn(notes.first().document.id)
+            seededBy = "mentioned in the top note"
+        }
+        if (seeds.isEmpty()) return Retrieval(notes, emptyList(), "none", emptyList())
+        val ids = seeds.mapNotNull { it.id }
+        return Retrieval(notes, seeds, seededBy, factsAround((ids + neighbours(ids)).distinct()))
+    }
+
+    private fun allEntities(): List<EntityRef> = pm.query(
+        QuerySpecification
+            .withStatement("MATCH (e:Entity) RETURN { id: e.id, name: e.name, kind: e.kind } AS result")
+            .transform(EntityRef::class.java),
+    )
+
+    /** The entities a note mentions, by its provenance edges. */
+    fun entitiesIn(documentId: String): List<EntityRef> = pm.query(
+        QuerySpecification
+            .withStatement(
+                """
+                MATCH (e:Entity)-[:MENTIONED_IN]->(:Document {id: ${'$'}doc})
+                RETURN { id: e.id, name: e.name, kind: e.kind } AS result
+                """.trimIndent(),
+            )
+            .bind(mapOf("doc" to documentId))
+            .transform(EntityRef::class.java),
+    )
+
+    private fun neighbours(ids: List<String>): List<String> = pm.query(
+        QuerySpecification
+            .withStatement(
+                """
+                MATCH (s:Entity)-[]-(n:Entity) WHERE s.id IN ${'$'}ids
+                RETURN DISTINCT n.id AS result
+                """.trimIndent(),
+            )
+            .bind(mapOf("ids" to ids))
+            .transform(String::class.java),
+    )
+
+    private fun factsAround(ids: List<String>): List<Fact> = pm.query(
+        QuerySpecification
+            .withStatement(
+                """
+                MATCH (a:Entity)-[r]->(b:Entity) WHERE a.id IN ${'$'}ids OR b.id IN ${'$'}ids
+                OPTIONAL MATCH (a)-[:MENTIONED_IN]->(d:Document)<-[:MENTIONED_IN]-(b)
+                WITH a, r, b, collect(DISTINCT d.title) AS sources
+                RETURN { from: a.name, rel: type(r), to: b.name, sources: sources } AS result
+                """.trimIndent(),
+            )
+            .bind(mapOf("ids" to ids))
+            .transform(Fact::class.java),
+    )
+
+    private fun normalise(text: String) = text.lowercase().replace(Regex("""[\s\-_]+"""), " ")
 }
