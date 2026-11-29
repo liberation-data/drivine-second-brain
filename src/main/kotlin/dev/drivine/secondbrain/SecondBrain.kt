@@ -19,21 +19,34 @@ data class Attendance(val event: String?, val person: String?)
 /** An entity as the graph holds it, without its embedding. */
 data class EntityRef(val id: String?, val name: String?, val kind: String?)
 
-/** One typed edge between two entities, with the titles of the notes that mention both ends. */
+/** One typed edge between two entities, with the ids of the notes that mention both ends: two notes can share a title. */
 data class Fact(val from: String?, val rel: String?, val to: String?, val sources: List<String>?)
+
+/** A fact no note states, and the stated facts a rule drew it from. Each of those carries its own notes. */
+data class Inferred(val from: String, val rel: String, val to: String, val because: List<Fact>)
+
+/** The four ends [SecondBrain] joins to infer that a project depends on a person's work. */
+data class Dependency(
+    val projectId: String, val project: String, val toolId: String, val tool: String,
+    val builderId: String, val builder: String, val personId: String, val person: String,
+)
 
 /** A note found by full-text search, and its BM25 score. */
 data class FoundNote(val document: Document, val score: Double)
 
+/** The entities and the typed edges between them, as [SecondBrain.graph] reads them. */
+data class Graph(val entities: List<EntityRef>, val facts: List<Fact>)
+
 /**
  * What [SecondBrain.retrieve] found for a question: the notes full-text search ranked, the entities the question
- * is about (and how they were found), and the facts the graph holds around them.
+ * is about (and how they were found), the facts the graph holds around them, and what a rule infers from the graph.
  */
 data class Retrieval(
     val notes: List<FoundNote>,
     val seeds: List<EntityRef>,
     val seededBy: String,
     val facts: List<Fact>,
+    val inferred: List<Inferred> = emptyList(),
 )
 
 /**
@@ -47,6 +60,7 @@ class SecondBrain(
     private val embedder: Embedder,
     private val extractor: Extractor,
     private val resolveThreshold: Double = 0.70,
+    private val say: (String) -> Unit = ::println,
 ) {
     private val gom = drivine.graphObjectManager(database)
     private val pm = drivine.persistenceManager(database)
@@ -63,7 +77,7 @@ class SecondBrain(
                 Document(id = file.name, title = title, text = text)
             }
         gom.saveAll(docs)
-        println("  [1] documents : ${docs.size} notes -> one SQLite file")
+        say("  [1] documents : ${docs.size} notes -> one SQLite file")
         return docs
     }
 
@@ -71,7 +85,7 @@ class SecondBrain(
     fun extractEntities(docs: List<Document>): List<Pair<Document, Extraction>> {
         val out = docs.map { it to extractor.extract(it) }
         val total = out.sumOf { it.second.mentions.size }
-        println("  [2] entities  : $total mentions (duplicates still distinct at this point)")
+        say("  [2] entities  : $total mentions (duplicates still distinct at this point)")
         return out
     }
 
@@ -90,7 +104,7 @@ class SecondBrain(
                     .firstOrNull { it.value.kind == m.kind && it.score >= resolveThreshold }
                 if (hit != null) {
                     canonical[m.id] = hit.value.id
-                    println("  [3] resolve   : \"${m.name}\" -> same as \"${hit.value.name}\" (score ${"%.3f".format(hit.score)})")
+                    say("  [3] resolve   : \"${m.name}\" -> same as \"${hit.value.name}\" (score ${"%.3f".format(hit.score)})")
                 } else {
                     gom.save(Entity(id = m.id, name = m.name, kind = m.kind, embedding = vec))
                     canonical[m.id] = m.id
@@ -98,7 +112,7 @@ class SecondBrain(
             }
         }
         val kinds = canonical.values.distinct().size
-        println("  [3] resolve   : $kinds distinct entities after merge")
+        say("  [3] resolve   : $kinds distinct entities after merge")
         return canonical
     }
 
@@ -116,7 +130,7 @@ class SecondBrain(
                 if (gom.edges.relate(nodeRef<Entity>(from), nodeRef<Document>(doc.id), Rel.MENTIONED_IN)) edges++
             }
         }
-        println("  [4] graph     : $edges edges (typed relationships + provenance)")
+        say("  [4] graph     : $edges edges (typed relationships + provenance)")
     }
 
     /**
@@ -178,21 +192,68 @@ class SecondBrain(
      * that names none is seeded by the entities of the note full-text ranked first.
      */
     fun retrieve(question: String, topNotes: Int = 3): Retrieval {
-        val notes = gom.loadMatching(Document::class.java, question, topK = topNotes)
+        val words = searchWords(question)
+        val notes = if (words.isEmpty()) emptyList() else gom.loadMatching(Document::class.java, words, topK = topNotes)
             .map { FoundNote(it.value, it.score) }
         val asked = normalise(question)
         var seeds = allEntities().filter { e ->
-            e.name?.let { Regex("""\b${Regex.escape(normalise(it))}\b""").containsMatchIn(asked) } == true
+            e.name?.let { Regex("""(?<!$WORD)${Regex.escape(normalise(it))}(?!$WORD)""").containsMatchIn(asked) } == true
         }
-        var seededBy = "named in the question"
+        var seededBy = NAMED
         if (seeds.isEmpty() && notes.isNotEmpty()) {
             seeds = entitiesIn(notes.first().document.id)
             seededBy = "mentioned in the top note"
         }
         if (seeds.isEmpty()) return Retrieval(notes, emptyList(), "none", emptyList())
         val ids = seeds.mapNotNull { it.id }
-        return Retrieval(notes, seeds, seededBy, factsAround((ids + neighbours(ids)).distinct()))
+        // Only what the question names: the top note's entities are a guess, too thin to infer from.
+        val inferred = if (seededBy == NAMED) dependencies(ids) else emptyList()
+        // What an inference rests on can be further away than the walk goes, and it is shown with its notes too.
+        val facts = (factsAround((ids + neighbours(ids)).distinct()) + inferred.flatMap { it.because }).distinctBy { Triple(it.from, it.rel, it.to) }
+        return Retrieval(notes, seeds, seededBy, facts, inferred)
     }
+
+    /**
+     * One rule, in Cypher: a project that reuses a tool depends on the work of whoever works on the project using it,
+     * unless they are on both. No note need say so; the graph does, once resolution has made the tool one node.
+     */
+    private fun dependencies(ids: List<String>): List<Inferred> {
+        val found = pm.query(
+            QuerySpecification
+                .withStatement(
+                    """
+                    MATCH (b:Entity)-[:REUSES]->(t:Entity)<-[:USES]-(a:Entity)<-[:WORKS_ON]-(p:Entity)
+                    WHERE a.id <> b.id AND (b.id IN ${'$'}ids OR p.id IN ${'$'}ids) AND NOT (p)-[:WORKS_ON]->(b)
+                    RETURN DISTINCT { projectId: b.id, project: b.name, toolId: t.id, tool: t.name,
+                                      builderId: a.id, builder: a.name, personId: p.id, person: p.name } AS result
+                    """.trimIndent(),
+                )
+                .bind(mapOf("ids" to ids))
+                .transform(Dependency::class.java),
+        )
+        return found.groupBy { it.projectId to it.personId }.values.map { paths ->
+            val stated = factsAround(paths.flatMap { listOf(it.projectId, it.toolId, it.builderId, it.personId) }.distinct())
+            fun fact(from: String, rel: String, to: String) = stated.first { it.from == from && it.rel == rel && it.to == to }
+            Inferred(paths[0].project, DEPENDS_ON_WORK_OF, paths[0].person, paths.flatMap {
+                listOf(fact(it.project, Rel.REUSES, it.tool), fact(it.builder, Rel.USES, it.tool), fact(it.person, Rel.WORKS_ON, it.builder))
+            }.distinct())
+        }
+    }
+
+    /**
+     * The question's words alone. Full-text reads a query language, in which a question's punctuation and capitals can
+     * be operators ("NOT", a leading "-") and a query with no word in it is an error; a question is neither. The index keeps a
+     * possessive whole, so "Atlas's" is searched as "Atlas" too, and "Sensor_X", which it also keeps whole, as its words.
+     */
+    private fun searchWords(question: String) =
+        Regex("""_*[\p{L}\p{Nd}][\p{L}\p{M}\p{Nd}_'’]*""").findAll(question).map { it.value.lowercase() }
+            .flatMap { word ->
+                val plain = word.replace(Regex("['’]s$"), "")
+                (listOf(word, plain) + plain.split('_').filter { part -> part.any(Char::isLetterOrDigit) }).distinct()
+            }.joinToString(" ")
+
+    /** The whole graph of entities, for drawing: every entity, and every typed edge between two of them. */
+    fun graph(): Graph = allEntities().let { all -> Graph(all, if (all.isEmpty()) emptyList() else factsAround(all.mapNotNull { it.id })) }
 
     private fun allEntities(): List<EntityRef> = pm.query(
         QuerySpecification
@@ -231,7 +292,7 @@ class SecondBrain(
                 """
                 MATCH (a:Entity)-[r]->(b:Entity) WHERE a.id IN ${'$'}ids OR b.id IN ${'$'}ids
                 OPTIONAL MATCH (a)-[:MENTIONED_IN]->(d:Document)<-[:MENTIONED_IN]-(b)
-                WITH a, r, b, collect(DISTINCT d.title) AS sources
+                WITH a, r, b, collect(DISTINCT d.id) AS sources
                 RETURN { from: a.name, rel: type(r), to: b.name, sources: sources } AS result
                 """.trimIndent(),
             )
@@ -240,4 +301,14 @@ class SecondBrain(
     )
 
     private fun normalise(text: String) = text.lowercase().replace(Regex("""[\s\-_]+"""), " ")
+
+    private companion object {
+        const val NAMED = "named in the question"
+
+        /** Inferred at question time and never saved, so the graph holds only what the notes state. */
+        const val DEPENDS_ON_WORK_OF = "DEPENDS_ON_WORK_OF"
+
+        /** A character of a word in any language: \b knows ASCII's alone, so it would never find "Zoë" or "C++". */
+        const val WORD = """[\p{L}\p{M}\p{N}_]"""
+    }
 }

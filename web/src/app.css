@@ -64,6 +64,89 @@ body {
 .entity.tool { --kind: #7b61c9; }
 .entity.event { --kind: #4f9a3a; }
 
+.graph {
+  display: block;
+  width: 100%;
+  height: 100%;
+  font-family: var(--desk-font);
+}
+.graph text {
+  text-anchor: middle;
+  fill: currentColor;
+  font-size: 13px;
+}
+.graph .kind {
+  font-size: 11px;
+  opacity: 0.6;
+}
+.graph .edge {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  opacity: 0.3;
+}
+.graph.asked .edge {
+  opacity: 0.12;
+}
+.graph .edge.lit {
+  stroke: var(--desk-accent);
+  stroke-width: 3;
+  opacity: 1;
+}
+.graph .edge.inferred {
+  stroke: #d9480f;
+  stroke-width: 3;
+  stroke-dasharray: 7 5;
+  opacity: 1;
+}
+.graph .rel {
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: var(--desk-ground);
+  stroke-width: 4px;
+}
+.graph .node rect {
+  fill: color-mix(in srgb, var(--kind, gray) 22%, var(--desk-ground));
+  stroke: var(--kind, gray);
+}
+.graph .node.seed rect {
+  stroke-width: 3;
+}
+.graph .node.person { --kind: #e0703a; }
+.graph .node.project { --kind: #2a8f9b; }
+.graph .node.tool { --kind: #7b61c9; }
+.graph .node.event { --kind: #4f9a3a; }
+
+.closed {
+  place-self: center;
+}
+
+.notes {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.notes > .desk-sidebar {
+  flex: none;
+  box-sizing: border-box;
+  max-height: 40%;
+}
+.notes > .desk-pane {
+  flex: 1;
+  height: auto;
+}
+
+.thread {
+  height: 100%;
+}
+
+/* In a narrow window a question or a title wraps, or it would push the answer out of the window. */
+.suggestions .desk-button,
+.sources .desk-button {
+  white-space: normal;
+  text-align: start;
+}
+
 .composer {
   padding: var(--desk-space-3) var(--desk-space-4);
 }
@@ -122,7 +205,7 @@ body {
 
 .sources .n {
   font-weight: 600;
-  color: var(--desk-accent);
+  color: color-mix(in srgb, var(--desk-accent) 65%, var(--desk-ink));
 }
 
 .how p {
@@ -135,7 +218,7 @@ body {
 }
 
 .facts .rel {
-  color: var(--desk-accent);
+  color: color-mix(in srgb, var(--desk-accent) 65%, var(--desk-ink));
 }
 
 .error {
